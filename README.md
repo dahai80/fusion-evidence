@@ -48,7 +48,7 @@ fusion-evidence status --journal data/journal.jsonl --state data/state.json
 
 ## Design
 
-Architecture, hard boundaries with `fusion-eval` / `fusion-bench`, and core invariants: see [CLAUDE.md](CLAUDE.md).
+Full format specifications, import semantics and library API: [docs/design.md](docs/design.md). Architecture, hard boundaries with `fusion-eval` / `fusion-bench`, and core invariants: see [CLAUDE.md](CLAUDE.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Layout: `src/fusion_evidence/` — `journal.py` (append-only hash chain), `checkpoint.py` (cursor import, diverging-evidence pause), `quarantine.py` (preserved malformed lines), `store.py` (content-addressed publish/recover), `cli.py`. Tests in `tests/`.
 
