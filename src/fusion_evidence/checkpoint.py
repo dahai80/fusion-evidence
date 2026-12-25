@@ -207,25 +207,50 @@ def migrate_pilot_state(pilot_state_path, journal, target_state_path, quarantine
     pilot_line_hashes = pilot.get("line_hashes") or {}
     line_hashes = {}
     events_ledger = {}
-    for i, raw, rec in journal.lines():
-        if i > next_index:
-            break
-        raw_hash = content_hash(raw)
-        recorded = pilot_line_hashes.get(str(i)) or pilot_line_hashes.get(i)
-        if recorded is not None and recorded != raw_hash:
-            raise ImportPaused(
-                f"line {i} below pilot cursor changed after import, diverging evidence"
-            )
-        line_hashes[str(i)] = raw_hash
-        if rec is None:
-            # Historical malformed line: leave it out of the ledger; the
-            # regular import will quarantine it again on first run.
-            continue
-        event_id = rec.get("event_id") or event_hash(rec)
-        events_ledger.setdefault(event_id, []).append(event_hash(rec))
+    # Read the journal exactly the way pilot_import did: physical lines,
+    # 0-based index counting blank lines (its checkpoint keys are physical
+    # line numbers). The lines() iterators are 1-based and skip blanks, so
+    # they cannot address a pilot checkpoint.
+    path = getattr(journal, "path", None) or getattr(getattr(journal, "journal", None), "path", None)
+    if path is None:
+        raise ImportPaused("migrate_pilot_state needs a journal with a readable path")
+    ordinal = 0
+    with open(path, "r", encoding="utf-8") as f:
+        for i, raw in enumerate(f):
+            if i >= next_index:
+                break
+            raw = raw.rstrip("\n")
+            if not raw.strip():
+                continue
+            # Key the migrated ledger by the lines() ordinal (1-based among
+            # non-blank lines) so Importer tamper checks address it directly;
+            # compare the recorded hash by physical line i (pilot keys).
+            ordinal += 1
+            raw_hash = content_hash(raw)
+            recorded = pilot_line_hashes.get(str(i)) or pilot_line_hashes.get(i)
+            if recorded is not None:
+                # pilot_import records the hash of json.dumps(line) - the
+                # raw line string re-encoded - not of the raw text itself.
+                # Compare against the pilot formula; storing raw_hash below
+                # keeps the migrated ledger on this module's formula.
+                pilot_hash = content_hash(json.dumps(raw, sort_keys=True, ensure_ascii=False))
+                if recorded != pilot_hash and recorded != raw_hash:
+                    raise ImportPaused(
+                        f"line {i} below pilot cursor changed after import, diverging evidence"
+                    )
+            line_hashes[str(ordinal)] = raw_hash
+            try:
+                rec = json.loads(raw)
+            except json.JSONDecodeError:
+                # Historical malformed line: leave it out of the ledger;
+                # the regular import will quarantine it again on first run.
+                continue
+            event_id = rec.get("event_id") or event_hash(rec)
+            events_ledger.setdefault(event_id, []).append(event_hash(rec))
+        cursor = ordinal
     state = {
         "version": STATE_VERSION,
-        "cursor": next_index,
+        "cursor": ordinal,
         "line_hashes": line_hashes,
         "events": events_ledger,
     }
