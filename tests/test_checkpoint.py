@@ -20,7 +20,7 @@ def test_import_happy_path(tmp_path):
     assert len(events) == 3
     state = load_state(tmp_path / "state.json")
     assert state["cursor"] == 3
-    assert len(state["ledger"]) == 3
+    assert len(state["events"]) == 3
 
 
 def test_replay_is_noop(tmp_path):
@@ -54,23 +54,37 @@ def test_malformed_line_quarantined_and_pauses(tmp_path):
     assert len(entries) == 1
     assert entries[0]["reason"] == "malformed JSON"
     assert entries[0]["raw"] == "{broken json"
-    # cursor did not advance past the quarantined line
-    assert load_state(tmp_path / "state.json")["cursor"] == 0
+    # progress persisted, but cursor did not advance past the quarantined line
+    assert load_state(tmp_path / "state.json")["cursor"] == 1
 
 
-def test_diverging_evidence_pauses(tmp_path):
+def test_line_modified_after_import_pauses(tmp_path):
     j = make_journal(tmp_path, n=2)
     imp = Importer(j, tmp_path / "state.json", tmp_path / "quar")
     imp.run()
-    # Rewrite the second line with the same event_id but different content.
+    # Mutate an already-imported line: byte change below the cursor is
+    # tampering, regardless of event identity.
     path = tmp_path / "j.jsonl"
     lines = path.read_text().splitlines()
     rec = json.loads(lines[1])
     rec["payload"] = {"i": 999}
     lines[1] = json.dumps(rec, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     path.write_text("\n".join(lines) + "\n")
-    with pytest.raises(ImportPaused, match="diverging evidence"):
+    with pytest.raises(ImportPaused, match="changed after import"):
         imp.run()
+
+
+def test_same_id_different_content_imported_as_revision(tmp_path):
+    # The console re-observes a fact with an evolved decision under the
+    # same event_id: new evidence revision, imported, never paused.
+    j = Journal(tmp_path / "j.jsonl")
+    j.append("g1_decision", "workbench", {"decision": "review"}, {"external_id": "E1"})
+    j.append("g1_decision", "workbench", {"decision": "blocked"}, {"external_id": "E1"})
+    imp = Importer(j, tmp_path / "state.json", tmp_path / "quar")
+    events = imp.run()
+    assert len(events) == 2
+    state = load_state(tmp_path / "state.json")
+    assert len(state["events"][events[0]["event_id"]]) == 2
 
 
 def test_duplicate_event_across_lines_is_deduped(tmp_path):

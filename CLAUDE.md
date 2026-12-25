@@ -28,10 +28,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Core Invariants (inherited from the consolidated sources)
 
 - Journal lines are one JSON object each, Unicode-safe, fsynced after each append; `event_id` derived from source + stable fact keys so the same fact seen twice keeps one identity while the same external id from a different source stays distinct.
-- Import replays lines below the cursor with hash verification: a modified/reordered/corrupted already-imported line is diverging evidence → pause (`ImportPaused`), require human. Quarantined malformed lines never advance the cursor.
-- Publication is atomic no-overwrite: exclusive temp file → length + SHA-256 verification → fsync → atomic digest publish → parent-dir fsync → DB reference. Any failure never advances a cursor.
-- Recovery only removes unreferenced, unheld orphans beyond the 24h grace period, and completes interrupted purges. Crashes between publish and DB reference self-heal inside the window.
-- Dedupe is first-seen-wins per dedupe key; replays are no-ops (manual and scheduled sources share keys).
+- Import tamper check: every line below the cursor must remain byte-identical to the raw-line hash recorded at import time; any modification pauses the import (`ImportPaused`) for a human.
+- Same event_id with different content **above** the cursor is a **revision**, not a pause: the console re-observes a fact with an evolved decision (e.g. G1 `review_candidate` → `blocked_scope`) under the same event_id — that is new evidence. Exact replays are no-ops.
+- Malformed lines are quarantined verbatim with a reason; the cursor never advances past them. Quarantine is idempotent per (journal, line, reason).
+- Publication is atomic no-overwrite: exclusive temp file → write → fsync → hardlink to digest path (fails if exists) → unlink temp → parent-dir fsync. Any failure leaves an orphan or nothing, never a partial object.
+- Recovery removes stale temp files immediately and unreferenced content beyond the 24h grace period; referenced and young orphans survive. Crashes between publish and `add_ref` self-heal inside the window.
+- Foreign journals (console `events.jsonl`) are consumed read-only via `adapters.py` (`import --format console`); fusion-evidence never writes them.
 
 ## Commands
 

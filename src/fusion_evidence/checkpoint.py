@@ -1,8 +1,11 @@
 # Checkpoint-cursor import: replays journal lines after the persisted
-# cursor, hash-verifies everything below the cursor, dedupes by event_id
-# (first-seen wins, replays are no-ops), quarantines malformed lines, and
-# pauses on diverging evidence. The cursor advances only over verified,
-# imported lines and is itself written atomically.
+# cursor, verifies every line below the cursor against the raw-line hash
+# recorded at import time (a line whose bytes changed after import is
+# tampering and pauses the import), dedupes exact replays, and records
+# same-id/different-content lines as revisions of the same fact — the
+# console re-observes a fact with an evolved decision under the same
+# event_id, which is new evidence, not corruption. Malformed lines are
+# quarantined. The cursor and all progress are persisted atomically.
 
 import json
 import logging
@@ -13,16 +16,23 @@ from .quarantine import Quarantine
 
 logger = logging.getLogger(__name__)
 
-STATE_VERSION = 1
-
-# Fields that define what an event *says*. Chain fields (seq, prev, hash)
-# and clock field (ts) are excluded: a replay of the same fact lands on a
-# new line with a new hash and timestamp but identical content.
-EVENT_CONTENT_FIELDS = ("event_id", "kind", "source", "fact_keys", "payload")
+STATE_VERSION = 2
 
 
 def event_hash(rec):
-    return content_hash(canonical({k: rec.get(k) for k in EVENT_CONTENT_FIELDS}))
+    # Identity content: what the event says. Chain fields (seq, prev,
+    # hash), clock fields (ts, occurred_at) and line encoding are excluded;
+    # they change on every legitimate re-observation.
+    facts = rec["facts"] if "facts" in rec else rec.get("fact_keys")
+    body = {
+        "event_id": rec.get("event_id"),
+        "kind": rec.get("kind"),
+        "source": rec.get("source"),
+        "tenant_id": rec.get("tenant_id"),
+        "facts": facts,
+        "payload": rec.get("payload"),
+    }
+    return content_hash(canonical(body))
 
 
 class ImportPaused(Exception):
@@ -30,11 +40,19 @@ class ImportPaused(Exception):
     pass
 
 
+def empty_state():
+    return {"version": STATE_VERSION, "cursor": 0, "line_hashes": {}, "events": {}}
+
+
 def load_state(path):
     if not os.path.exists(path):
-        return {"version": STATE_VERSION, "cursor": 0, "ledger": {}}
+        return empty_state()
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        state = json.load(f)
+    if state.get("version") != STATE_VERSION:
+        msg = f"checkpoint version {state.get('version')} != {STATE_VERSION}, re-import required"
+        raise ImportPaused(msg)
+    return state
 
 
 def save_state(path, state):
@@ -53,43 +71,64 @@ class Importer:
         self.state_path = str(state_path)
         self.quarantine = Quarantine(quarantine_dir)
 
+    def _pause(self, cursor, line_hashes, events_ledger, message):
+        # Persist progress made so far, then stop for operator resolution.
+        state = {
+            "version": STATE_VERSION,
+            "cursor": cursor,
+            "line_hashes": line_hashes,
+            "events": events_ledger,
+        }
+        save_state(self.state_path, state)
+        raise ImportPaused(message)
+
     def run(self):
         state = load_state(self.state_path)
         cursor = state["cursor"]
-        ledger = state["ledger"]
+        line_hashes = state["line_hashes"]
+        events_ledger = state["events"]
         events = []
         for i, raw, rec in self.journal.lines():
+            raw_hash = content_hash(raw)
             if i <= cursor:
-                # Lines below the cursor are hash-verified against the
-                # persisted ledger: a modified, reordered or corrupted
-                # already-imported line is diverging evidence.
-                if rec is not None and rec.get("event_id") in ledger:
-                    if event_hash(rec) != ledger[rec["event_id"]]:
-                        raise ImportPaused(
-                            f"diverging evidence at line {i}: event_id changed below cursor"
-                        )
+                # Tamper check: an already-imported line must still be
+                # byte-identical. Modified, reordered or corrupted history
+                # pauses the import for a human.
+                if line_hashes.get(str(i)) != raw_hash:
+                    msg = f"line {i} below cursor changed after import, diverging evidence"
+                    self._pause(cursor, line_hashes, events_ledger, msg)
                 continue
             if rec is None:
                 # Preserve the raw line, quarantine it, and stop without
                 # advancing the cursor past it.
                 self.quarantine.quarantine(self.journal.path, i, raw, "malformed JSON")
-                raise ImportPaused(f"malformed line {i} quarantined, cursor held at {cursor}")
-            event_id = rec.get("event_id")
+                msg = f"malformed line {i} quarantined, cursor held at {cursor}"
+                self._pause(cursor, line_hashes, events_ledger, msg)
+            event_id = rec.get("event_id") or event_hash(rec)
             ehash = event_hash(rec)
-            known = ledger.get(event_id)
-            if known is not None and known != ehash:
-                # Same identity, different content: diverging evidence that
-                # needs a human, never an automatic overwrite.
-                raise ImportPaused(
-                    f"diverging evidence at line {i}: event_id {event_id} content differs"
+            revisions = events_ledger.setdefault(event_id, [])
+            if ehash in revisions:
+                logger.info(
+                    "duplicate event_id=%s at line %s, exact replay is a no-op", event_id, i
                 )
-            if known is not None:
-                logger.info("duplicate event_id=%s at line %s, replay is a no-op", event_id, i)
-                continue
-            events.append(rec)
-            ledger[event_id] = ehash
+            else:
+                if revisions:
+                    logger.info(
+                        "event_id=%s line %s imported as revision %s",
+                        event_id,
+                        i,
+                        len(revisions) + 1,
+                    )
+                events.append(rec)
+                revisions.append(ehash)
+            line_hashes[str(i)] = raw_hash
             cursor = i
-        new_state = {"version": STATE_VERSION, "cursor": cursor, "ledger": ledger}
-        save_state(self.state_path, new_state)
+        final = {
+            "version": STATE_VERSION,
+            "cursor": cursor,
+            "line_hashes": line_hashes,
+            "events": events_ledger,
+        }
+        save_state(self.state_path, final)
         logger.info("import complete: %s new events, cursor=%s", len(events), cursor)
         return events

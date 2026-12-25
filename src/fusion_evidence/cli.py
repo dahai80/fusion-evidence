@@ -7,6 +7,7 @@ import logging
 import sys
 
 from . import __version__
+from .adapters import ConsolePilotJournal
 from .checkpoint import ImportPaused, Importer, load_state
 from .journal import Journal
 from .store import EvidenceCorrupt, Store, StoreError
@@ -45,7 +46,8 @@ def cmd_verify(args):
 
 
 def cmd_import(args):
-    importer = Importer(Journal(args.journal), args.state, args.quarantine_dir)
+    source = Journal(args.journal) if args.format == "fusion" else ConsolePilotJournal(args.journal)
+    importer = Importer(source, args.state, args.quarantine_dir)
     try:
         events = importer.run()
     except ImportPaused as e:
@@ -80,7 +82,7 @@ def cmd_status(args):
         json.dumps(
             {
                 "cursor": state["cursor"],
-                "ledger_size": len(state["ledger"]),
+                "ledger_size": len(state["events"]),
                 "chain_problems": problems,
             }
         )
@@ -112,6 +114,12 @@ def build_parser():
     p.add_argument("--journal", required=True)
     p.add_argument("--state", required=True)
     p.add_argument("--quarantine-dir", required=True)
+    p.add_argument(
+        "--format",
+        choices=["fusion", "console"],
+        default="fusion",
+        help="journal format: native fusion-evidence or fusion-console pilot journal",
+    )
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("publish", help="publish bytes from stdin into the content-addressed store")

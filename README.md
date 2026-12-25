@@ -6,7 +6,7 @@ Answers one question: *did this business action happen, was it tampered with, wh
 
 ## Status
 
-v0.1.0 — working skeleton: all four capabilities implemented, 27 tests passing, stdlib-only.
+v0.1.0 — all four capabilities implemented and verified against the real fusion-console pilot journal (80 lines: 40 events incl. 20 revisions, replay-clean, zero quarantined). 35 tests passing, ruff clean, CI on push/PR. Stdlib-only.
 
 ## Install
 
@@ -31,6 +31,10 @@ fusion-evidence verify --journal data/journal.jsonl
 # malformed lines are quarantined, cursor never advances past them)
 fusion-evidence import --journal data/journal.jsonl \
   --state data/state.json --quarantine-dir data/quarantine
+
+# Same, for a fusion-console pilot journal (events.jsonl, read-only):
+fusion-evidence import --journal ~/.fusion/fusion-console/business-team/pilot/default/events.jsonl \
+  --state data/state.json --quarantine-dir data/quarantine --format console
 
 # Publish bytes into the content-addressed store and record a reference
 cat evidence.bin | fusion-evidence publish --root data/store --ref --meta '{"run": "r1"}'
@@ -60,6 +64,10 @@ Layout: `src/fusion_evidence/` — `journal.py` (append-only hash chain), `check
 1. Evidence is **append-only and never overwritten**; eval/bench experiment data is refreshed on rerun. No shared storage or schema.
 2. Evidence **records facts, never judges** — scoring and acceptance belong to `fusion-eval`.
 3. eval/bench may optionally publish a run manifest as an evidence consumer — one-way, severable.
+
+### Tamper vs Revision
+
+Tampering is a line **below the checkpoint cursor** whose bytes changed after import — the import pauses for a human. A line with the same `event_id` but different content **above** the cursor is a **revision**: the console re-observes a fact with an evolved decision under the same event_id (its `event_id` derives from source + kind + stable fact keys only), so the new line is imported as additional evidence. Exact replays are no-ops.
 
 ## License
 

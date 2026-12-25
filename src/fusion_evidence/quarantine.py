@@ -18,8 +18,19 @@ class Quarantine:
         os.makedirs(self.directory, exist_ok=True)
 
     def quarantine(self, journal_path, line_no, raw_line, reason):
+        # Idempotent per (journal, line, reason): a paused-and-restarted
+        # import must not pile up duplicate quarantine entries.
+        journal_abs = os.path.abspath(journal_path)
+        for existing in self.entries():
+            same = (
+                existing["journal"] == journal_abs
+                and existing["line_no"] == line_no
+                and existing["reason"] == reason
+            )
+            if same:
+                return None
         entry = {
-            "journal": os.path.abspath(journal_path),
+            "journal": journal_abs,
             "line_no": line_no,
             "reason": reason,
             "raw": raw_line,
