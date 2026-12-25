@@ -8,7 +8,7 @@ Fusion monorepo 的跨切审计证据能力：append-only、防篡改的 hash �
 
 ## 状态
 
-v0.1.0 — 四个能力全部实现，并已在真实 fusion-console pilot 日志上验证（80 行：40 事件，含 20 个 revision，重放零开销，零隔离）。35 个测试全过，ruff 干净，CI 覆盖 push/PR。纯标准库。
+v0.1.1 — 四个能力全部实现，并已在真实 fusion-console pilot 日志上验证（80 行：40 事件，含 20 个 revision，重放零开销，零隔离），另含面向跨语言消费方的 UDS JSON-RPC 服务面。44 个测试全过，ruff 干净，CI 覆盖 push/PR。纯标准库。
 
 ## 安装
 
@@ -46,6 +46,11 @@ fusion-evidence recover --root data/store
 
 # 游标 + 链健康状况
 fusion-evidence status --journal data/journal.jsonl --state data/state.json
+
+# 运行 UDS JSON-RPC 服务，供跨语言消费方（Go 守护进程）使用：
+# 换行分隔的 JSON-RPC 2.0，共享密钥认证存于 0600 token 文件。
+# 配置 schema 与方法表见 docs/design.md §6。
+fusion-evidence serve --config service.json
 ```
 
 ## 设计
@@ -60,6 +65,7 @@ fusion-evidence status --journal data/journal.jsonl --state data/state.json
 - **Checkpoint 导入** — 基于游标的重放 + 哈希校验；分歧证据暂停等人
 - **Quarantine** — malformed 行原样隔离，游标不推进
 - **发布 / 恢复** — 原子不覆盖的 content-addressed 存储，带宽限期的孤儿回收
+- **UDS JSON-RPC 服务** — `evidence.append/verify/import/publish/recover/status` 走 Unix domain socket，共享密钥认证，服务 Go/远程消费方
 
 ## 硬边界
 

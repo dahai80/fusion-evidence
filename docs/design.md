@@ -1,6 +1,6 @@
 # fusion-evidence Design
 
-Design reference for `fusion-evidence` v0.1.0. Usage quick-start lives in the [README](../README.md); this document specifies data formats, semantics and guarantees.
+Design reference for `fusion-evidence` v0.1.1. Usage quick-start lives in the [README](../README.md); this document specifies data formats, semantics and guarantees.
 
 ## 1. Purpose
 
@@ -98,17 +98,49 @@ Recovery:
 - unreferenced content older than the 24h grace period removed;
 - referenced and young orphans survive — a crash between publish and `add_ref` self-heals inside the window.
 
-## 6. Foreign Journals
+## 6. UDS JSON-RPC Service
+
+`fusion-evidence serve --config service.json` exposes the library to cross-language consumers (Go daemons, remote operators) over a Unix domain socket — the monorepo IPC convention (JSON-RPC 2.0, newline-delimited framing). No TCP listener, no port-registry entry, 100% offline.
+
+Config (JSON file):
+
+```json
+{
+  "socket_path": "/home/me/.fusion/run/evidence.sock",
+  "token_file": "/home/me/.fusion/run/evidence.token",
+  "journal": "data/journal.jsonl",
+  "state": "data/state.json",
+  "quarantine_dir": "data/quarantine",
+  "store_root": "data/store"
+}
+```
+
+Auth: the token file is auto-generated on first start (32 random bytes hex, mode 0600) and never rotated by the server. Every request carries `"token"` in params; mismatch or absence is rejected with JSON-RPC error `-32001`. Comparison is constant-time.
+
+Methods (params → result):
+
+| Method | Params | Result |
+|---|---|---|
+| `evidence.append` | `kind`, `source`, `payload?`, `fact_keys?` | `event_id`, `seq`, `hash` |
+| `evidence.verify` | — | `ok`, `problems[]` |
+| `evidence.import` | `format?` (`fusion`\|`console`) | `imported`, `cursor` |
+| `evidence.publish` | `content_b64`, `ref?`, `meta?` | `digest`, `bytes` |
+| `evidence.recover` | — | `removed[]` |
+| `evidence.status` | — | `cursor`, `ledger_size`, `chain_problems[]` |
+
+Error codes: `-32700` parse, `-32600` invalid request, `-32601` method not found, `-32603` internal, `-32001` unauthorized, `-32002` import paused (`ImportPaused` message verbatim). Requests without `id` are notifications and get no reply. All journal/store mutations serialize on one lock; reads run lock-free. A socket left behind by a crashed run is removed on the next start; SIGTERM skips the cleanup path for the same reason.
+
+## 7. Foreign Journals
 
 `import --format console` consumes a fusion-console pilot journal (`events.jsonl`, Go `PilotEvent` lines: `event_id` / `kind` / `source` / `tenant_id` / `occurred_at` / `facts`) strictly read-only. The console's own 12-byte-hex `event_id` is used as identity; divergence/revision logic is identical to section 3.
 
-## 7. Boundaries
+## 8. Boundaries
 
 1. Evidence is append-only and never overwritten; eval/bench experiment data is refreshed on rerun. No shared storage or schema with eval/bench.
 2. Evidence records facts, never judges — no scores, no verdicts, no acceptance decisions.
 3. eval/bench may publish a run manifest as an evidence consumer — one-way, optional, severable.
 
-## 8. Library API
+## 9. Library API
 
 ```python
 from fusion_evidence.journal import Journal

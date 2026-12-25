@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Stack & Shape
 
 - Python ≥ 3.12, **pure standard library** — no third-party runtime deps.
-- **Library + CLI, no server, no port.** Do not add HTTP/UDS service; if ever needed, register in `architecture/port-registry.yaml` first (monorepo CI enforces).
+- **Library + CLI + UDS JSON-RPC service.** No TCP listener, no port: cross-language consumers use the Unix domain socket (`serve`), the monorepo IPC convention. A TCP surface would require registering in `architecture/port-registry.yaml` first (monorepo CI enforces) — do not add one without that.
 - Lives in the shared root venv: `cd /Users/dahai/fusion && source .venv/bin/activate`.
 - This directory is its own git repo (monorepo has no root `.git`).
 

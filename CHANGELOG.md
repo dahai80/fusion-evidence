@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2026-12-25
+
+### Added
+
+- UDS JSON-RPC 2.0 service surface for cross-language consumers (`fusion-evidence serve --config service.json`): `evidence.append`, `evidence.verify`, `evidence.import`, `evidence.publish`, `evidence.recover`, `evidence.status` over a Unix domain socket, newline-delimited framing. Monorepo-convention transport (fusion-memory precedent) — 100% offline, no TCP port, no port-registry entry.
+- Shared-secret auth: 0600 token file auto-generated on first start, never rotated; per-request token check with constant-time comparison; wrong/missing token rejected with code -32001.
+- Import pause surfaced over the wire as JSON-RPC error -32002 (library `ImportPaused` unchanged).
+- Notifications (requests without `id`) receive no reply; stale sockets from crashed runs are removed on restart.
+
+[0.1.0]: https://github.com/dahai80/fusion-evidence/releases/tag/v0.1.0
+[0.1.1]: https://github.com/dahai80/fusion-evidence/releases/tag/v0.1.1
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

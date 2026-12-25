@@ -10,6 +10,7 @@ from . import __version__
 from .adapters import ConsolePilotJournal
 from .checkpoint import ImportPaused, Importer, load_state
 from .journal import Journal
+from .server import serve
 from .store import EvidenceCorrupt, Store, StoreError
 
 logger = logging.getLogger("fusion_evidence")
@@ -20,6 +21,13 @@ def _setup_logging(verbose):
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+
+
+def cmd_serve(args):
+    with open(args.config, "r", encoding="utf-8") as f:
+        config = json.load(f)
+    serve(config)
+    return 0
 
 
 def cmd_append(args):
@@ -109,6 +117,15 @@ def build_parser():
     p = sub.add_parser("verify", help="verify journal hash chain")
     p.add_argument("--journal", required=True)
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("serve", help="run the UDS JSON-RPC service (config: JSON file)")
+    p.add_argument(
+        "--config",
+        required=True,
+        help="service config JSON: socket_path, token_file, "
+        "journal, state, quarantine_dir, store_root",
+    )
+    p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("import", help="import journal events past the checkpoint cursor")
     p.add_argument("--journal", required=True)

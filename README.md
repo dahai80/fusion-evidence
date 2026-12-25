@@ -8,7 +8,7 @@ Answers one question: *did this business action happen, was it tampered with, wh
 
 ## Status
 
-v0.1.0 — all four capabilities implemented and verified against the real fusion-console pilot journal (80 lines: 40 events incl. 20 revisions, replay-clean, zero quarantined). 35 tests passing, ruff clean, CI on push/PR. Stdlib-only.
+v0.1.1 — all four capabilities implemented and verified against the real fusion-console pilot journal (80 lines: 40 events incl. 20 revisions, replay-clean, zero quarantined), plus a UDS JSON-RPC service surface for cross-language consumers. 44 tests passing, ruff clean, CI on push/PR. Stdlib-only.
 
 ## Install
 
@@ -46,6 +46,11 @@ fusion-evidence recover --root data/store
 
 # Cursor + chain health
 fusion-evidence status --journal data/journal.jsonl --state data/state.json
+
+# Run the UDS JSON-RPC service for cross-language consumers (Go daemons):
+# newline-delimited JSON-RPC 2.0, shared-secret auth in a 0600 token file.
+# See docs/design.md §6 for the config schema and method table.
+fusion-evidence serve --config service.json
 ```
 
 ## Design
@@ -60,6 +65,7 @@ Layout: `src/fusion_evidence/` — `journal.py` (append-only hash chain), `check
 - **Checkpoint import** — cursor-based replay with hash verification; diverging evidence pauses for a human
 - **Quarantine** — malformed lines isolated without advancing the cursor
 - **Publish / recover** — atomic no-overwrite content-addressed store, orphan recovery with grace period
+- **UDS JSON-RPC service** — `evidence.append/verify/import/publish/recover/status` over a Unix domain socket, shared-secret auth, for Go/remote consumers
 
 ## Hard Boundaries
 
