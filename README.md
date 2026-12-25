@@ -1,5 +1,7 @@
 # fusion-evidence
 
+English | [简体中文](README_CN.md)
+
 Cross-cutting audit-evidence capability for the Fusion monorepo: append-only, tamper-evident hash-chain journal, checkpoint-cursor import, quarantine, and content-addressed publish/recover.
 
 Answers one question: *did this business action happen, was it tampered with, who is accountable?*
