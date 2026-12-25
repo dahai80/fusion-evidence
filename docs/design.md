@@ -1,6 +1,6 @@
 # fusion-evidence Design
 
-Design reference for `fusion-evidence` v0.1.1. Usage quick-start lives in the [README](../README.md); this document specifies data formats, semantics and guarantees.
+Design reference for `fusion-evidence` v0.1.2. Usage quick-start lives in the [README](../README.md); this document specifies data formats, semantics and guarantees.
 
 ## 1. Purpose
 
@@ -64,6 +64,12 @@ Semantics, processed in journal order:
 
 Pause behavior: progress made so far is persisted *before* pausing; a restarted import re-checks the same conditions deterministically. Exit codes: `0` imported, `1` verification failure, `2` paused.
 
+`Importer.run()` returns an `ImportResult(events, revisions, quarantined, cursor)`: revisions are `{event_id, line_no, revision}` entries for same-id/different-content lines, quarantined lines are `{line_no, raw, reason}`, `cursor` is the persisted position. The CLI `import` command prints the same fields as JSON.
+
+Malformed-line policy: `Importer(..., on_malformed="pause")` (default) stops the import at the malformed line; `on_malformed="skip"` quarantines it, parks the cursor just before it (the cursor never passes a quarantined line, so later runs re-examine it instead of mistaking it for tampering), and keeps importing the rest — this is the retired `pilot_import` contract. Lines after the quarantine point re-import as exact-replay no-ops on each run.
+
+Pilot checkpoint migration: `migrate_pilot_state(pilot_state_path, journal, target_state_path, quarantine_dir)` converts a retired `pilot_import` checkpoint (`cursor` = next line index, pilot content-hash formula) by re-baselining from the journal: every line below the pilot cursor is re-verified against the pilot's recorded raw-line hash (mismatch = tampering, pause) and event content hashes are recomputed with this module's formula. The migrated state is directly usable by `Importer`.
+
 ### Tamper vs revision
 
 Tampering is detected **only below the cursor**: an already-imported line whose bytes changed after import. Above the cursor, the console legitimately re-observes the same external fact with an evolved decision (its `event_id` covers `source + kind + stable fact keys`, not `decision`), so same-id/different-content lines are revisions — new evidence, never a pause. Consumers decide how to merge revisions; the evidence layer only records.
@@ -93,10 +99,13 @@ Publication protocol — no step ever overwrites existing content:
 
 Reading verifies the content hash against its address; mismatch raises `EvidenceCorrupt`.
 
-Recovery:
-- stale `tmp-*` files (interrupted publishes) removed immediately;
-- unreferenced content older than the 24h grace period removed;
-- referenced and young orphans survive — a crash between publish and `add_ref` self-heals inside the window.
+Blob contract (factory-ai consumer): `publish_blob(data, tenant_id, expected_sha256=None, expected_length=None, hold_refs=None, meta=None)` verifies a declared sha256/length **before** anything is written (mismatch = fail-visible `EvidenceCorrupt`, nothing published), then publishes and appends a tenant-scoped record with legal holds. Identical bytes from two tenants share one blob (content addressing) with one record each. `add_hold(digest, hold_id, tenant_id)` / `release_hold(...)` manage the hold lifecycle; held objects are never purgeable. Reference records migrate transparently from the legacy flat shape.
+
+Recovery returns a typed `RecoveryReport`:
+- `removed_orphans` — unreferenced, unheld content past the grace period, plus stale `tmp-*` files;
+- `grace_kept` — unreferenced content still inside the 24h window (a crash between publish and `add_ref` self-heals);
+- `unrecorded_loss` — a referenced digest whose blob file is gone; fail-visible for audit, never silently cleaned;
+- `incomplete_purge` — always empty in the file store (its purge is a single unlink); kept for contract parity with the Go implementation.
 
 ## 6. UDS JSON-RPC Service
 
@@ -127,8 +136,12 @@ Methods (params → result):
 | `evidence.publish` | `content_b64`, `ref?`, `meta?` | `digest`, `bytes` |
 | `evidence.recover` | — | `removed[]` |
 | `evidence.status` | — | `cursor`, `ledger_size`, `chain_problems[]` |
+| `evidence.publish_blob` | `content_b64`, `tenant_id`, `expected_sha256?`, `expected_length?`, `hold_refs?`, `meta?` | `digest`, `bytes` |
+| `evidence.recover_blob` | — | `removed_orphans[]`, `grace_kept[]`, `unrecorded_loss[]`, `incomplete_purge[]` |
+| `evidence.add_hold` | `digest`, `hold_id`, `tenant_id?` | `digest`, `hold_id`, `held` |
+| `evidence.release_hold` | `digest`, `hold_id`, `tenant_id?` | `digest`, `hold_id`, `held` |
 
-Error codes: `-32700` parse, `-32600` invalid request, `-32601` method not found, `-32603` internal, `-32001` unauthorized, `-32002` import paused (`ImportPaused` message verbatim). Requests without `id` are notifications and get no reply. All journal/store mutations serialize on one lock; reads run lock-free. A socket left behind by a crashed run is removed on the next start; SIGTERM skips the cleanup path for the same reason.
+Error codes: `-32700` parse, `-32600` invalid request, `-32601` method not found, `-32603` internal, `-32001` unauthorized, `-32002` import paused (`ImportPaused` message verbatim), `-32003` declared sha256/length mismatch (nothing published). Requests without `id` are notifications and get no reply. All journal/store mutations serialize on one lock; reads run lock-free. A socket left behind by a crashed run is removed on the next start; SIGTERM skips the cleanup path for the same reason.
 
 ## 7. Foreign Journals
 

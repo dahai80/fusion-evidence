@@ -50,8 +50,9 @@ def test_recover_keeps_referenced_and_young_orphans(tmp_path):
     keep = s.publish(b"referenced")
     orphan_young = s.publish(b"young orphan")
     s.add_ref(keep)
-    removed = s.recover()
-    assert removed == []
+    report = s.recover()
+    assert report.removed_orphans == []
+    assert report.grace_kept == [f"{orphan_young[:2]}/{orphan_young}"]
     assert s.read(orphan_young) == b"young orphan"
 
 
@@ -63,8 +64,8 @@ def test_recover_removes_old_orphans(tmp_path):
     old_path = s._path_for(orphan)
     past = time.time() - 25 * 3600
     os.utime(old_path, (past, past))
-    removed = s.recover()
-    assert f"{orphan[:2]}/{orphan}" in removed
+    report = s.recover()
+    assert f"{orphan[:2]}/{orphan}" in report.removed_orphans
     assert s.read(keep) == b"referenced"
     with pytest.raises(StoreError):
         s.read(orphan)
@@ -75,8 +76,8 @@ def test_recover_removes_stale_temp_files(tmp_path):
     tmp_file = os.path.join(s.root, "tmp-123-abc")
     with open(tmp_file, "w") as f:
         f.write("interrupted publish")
-    removed = s.recover()
-    assert "tmp-123-abc" in removed
+    report = s.recover()
+    assert "tmp-123-abc" in report.removed_orphans
     assert not os.path.exists(tmp_file)
 
 

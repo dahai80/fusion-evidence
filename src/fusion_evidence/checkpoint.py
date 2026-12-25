@@ -56,6 +56,7 @@ def load_state(path):
 
 
 def save_state(path, state):
+    path = str(path)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(canonical(state) + "\n")
@@ -65,11 +66,46 @@ def save_state(path, state):
     logger.info("checkpoint saved cursor=%s", state.get("cursor"))
 
 
+class ImportResult:
+    # What one import run observed. Consumers (e.g. the retiring
+    # pilot_import) need revisions and quarantined lines for their
+    # reports; the evidence layer only records.
+
+    def __init__(self):
+        self.events = []
+        self.revisions = []
+        self.quarantined = []
+        self.cursor = 0
+
+    def to_dict(self):
+        return {
+            "events": self.events,
+            "revisions": self.revisions,
+            "quarantined": self.quarantined,
+            "cursor": self.cursor,
+        }
+
+    def __len__(self):
+        return len(self.events)
+
+    def __iter__(self):
+        return iter(self.events)
+
+    def __getitem__(self, index):
+        return self.events[index]
+
+
 class Importer:
-    def __init__(self, journal, state_path, quarantine_dir):
+    def __init__(self, journal, state_path, quarantine_dir, on_malformed="pause"):
         self.journal = journal
         self.state_path = str(state_path)
         self.quarantine = Quarantine(quarantine_dir)
+        # pause: stop the whole import at the malformed line (evidence
+        # default). skip: quarantine it, hold the cursor there, keep
+        # importing the rest — the pilot_import-compatible behavior.
+        if on_malformed not in ("pause", "skip"):
+            raise ValueError(f"unknown on_malformed policy: {on_malformed}")
+        self.on_malformed = on_malformed
 
     def _pause(self, cursor, line_hashes, events_ledger, message):
         # Persist progress made so far, then stop for operator resolution.
@@ -87,7 +123,8 @@ class Importer:
         cursor = state["cursor"]
         line_hashes = state["line_hashes"]
         events_ledger = state["events"]
-        events = []
+        result = ImportResult()
+        malformed_hold = None
         for i, raw, rec in self.journal.lines():
             raw_hash = content_hash(raw)
             if i <= cursor:
@@ -99,11 +136,18 @@ class Importer:
                     self._pause(cursor, line_hashes, events_ledger, msg)
                 continue
             if rec is None:
-                # Preserve the raw line, quarantine it, and stop without
-                # advancing the cursor past it.
+                # Preserve the raw line verbatim. pause policy: stop here.
+                # skip policy: keep going, but the cursor must never pass a
+                # quarantined line — it stays parked just before it, so the
+                # next run re-examines the line instead of mistaking it for
+                # tampering. Lines after it re-import as no-ops each run.
                 self.quarantine.quarantine(self.journal.path, i, raw, "malformed JSON")
-                msg = f"malformed line {i} quarantined, cursor held at {cursor}"
-                self._pause(cursor, line_hashes, events_ledger, msg)
+                result.quarantined.append({"line_no": i, "raw": raw, "reason": "malformed JSON"})
+                if self.on_malformed == "pause":
+                    msg = f"malformed line {i} quarantined, cursor held at {cursor}"
+                    self._pause(cursor, line_hashes, events_ledger, msg)
+                malformed_hold = min(malformed_hold, i) if malformed_hold else i
+                continue
             event_id = rec.get("event_id") or event_hash(rec)
             ehash = event_hash(rec)
             revisions = events_ledger.setdefault(event_id, [])
@@ -119,10 +163,18 @@ class Importer:
                         i,
                         len(revisions) + 1,
                     )
-                events.append(rec)
+                    result.revisions.append(
+                        {"event_id": event_id, "line_no": i, "revision": len(revisions) + 1}
+                    )
+                result.events.append(rec)
                 revisions.append(ehash)
             line_hashes[str(i)] = raw_hash
             cursor = i
+        if malformed_hold:
+            # Hold the cursor before the earliest unresolved malformed line
+            # even when later lines were imported (skip policy).
+            cursor = min(cursor, malformed_hold - 1)
+        result.cursor = cursor
         final = {
             "version": STATE_VERSION,
             "cursor": cursor,
@@ -130,5 +182,57 @@ class Importer:
             "events": events_ledger,
         }
         save_state(self.state_path, final)
-        logger.info("import complete: %s new events, cursor=%s", len(events), cursor)
-        return events
+        logger.info(
+            "import complete: %s events, %s revisions, %s quarantined, cursor=%s",
+            len(result.events),
+            len(result.revisions),
+            len(result.quarantined),
+            cursor,
+        )
+        return result
+
+
+def migrate_pilot_state(pilot_state_path, journal, target_state_path, quarantine_dir):
+    # One-shot migration from the retired pilot_import checkpoint shape
+    # {cursor (next line index), event_hashes, line_hashes} to the
+    # fusion-evidence shape. The pilot's content hashes use a different
+    # formula, so the events ledger is re-baselined from the journal: every
+    # line below the pilot cursor is re-verified (against the pilot's
+    # raw-line hash when present, then re-parsed) and event content hashes
+    # are recomputed with this module's formula. A raw-hash mismatch is
+    # tampering and pauses the migration.
+    with open(pilot_state_path, "r", encoding="utf-8") as f:
+        pilot = json.load(f)
+    next_index = int(pilot.get("cursor", 0))
+    pilot_line_hashes = pilot.get("line_hashes") or {}
+    line_hashes = {}
+    events_ledger = {}
+    for i, raw, rec in journal.lines():
+        if i > next_index:
+            break
+        raw_hash = content_hash(raw)
+        recorded = pilot_line_hashes.get(str(i)) or pilot_line_hashes.get(i)
+        if recorded is not None and recorded != raw_hash:
+            raise ImportPaused(
+                f"line {i} below pilot cursor changed after import, diverging evidence"
+            )
+        line_hashes[str(i)] = raw_hash
+        if rec is None:
+            # Historical malformed line: leave it out of the ledger; the
+            # regular import will quarantine it again on first run.
+            continue
+        event_id = rec.get("event_id") or event_hash(rec)
+        events_ledger.setdefault(event_id, []).append(event_hash(rec))
+    state = {
+        "version": STATE_VERSION,
+        "cursor": next_index,
+        "line_hashes": line_hashes,
+        "events": events_ledger,
+    }
+    save_state(target_state_path, state)
+    logger.info(
+        "migrated pilot checkpoint: cursor=%s, %s event identities re-baselined",
+        next_index,
+        len(events_ledger),
+    )
+    return state

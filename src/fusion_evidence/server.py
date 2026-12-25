@@ -16,7 +16,7 @@ import threading
 from .adapters import ConsolePilotJournal
 from .checkpoint import ImportPaused, Importer, load_state
 from .journal import Journal
-from .store import Store
+from .store import EvidenceCorrupt, Store
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ ERROR_METHOD = -32601
 ERROR_INTERNAL = -32603
 ERROR_UNAUTHORIZED = -32001
 ERROR_PAUSED = -32002
+ERROR_DECLARED_MISMATCH = -32003
 
 REQUIRED_CONFIG = ("socket_path", "token_file", "journal", "state", "quarantine_dir", "store_root")
 
@@ -83,6 +84,10 @@ class EvidenceService:
             "evidence.publish": self._h_publish,
             "evidence.recover": self._h_recover,
             "evidence.status": self._h_status,
+            "evidence.publish_blob": self._h_publish_blob,
+            "evidence.recover_blob": self._h_recover_blob,
+            "evidence.add_hold": self._h_add_hold,
+            "evidence.release_hold": self._h_release_hold,
         }.get(method)
         if handler is None:
             raise RPCError(ERROR_METHOD, f"method not found: {method}")
@@ -128,8 +133,39 @@ class EvidenceService:
 
     def _h_recover(self, params):
         with self._lock:
-            removed = Store(self.config["store_root"]).recover()
-        return {"removed": removed}
+            report = Store(self.config["store_root"]).recover()
+        return {"removed": report.removed}
+
+    def _h_publish_blob(self, params):
+        data = base64.b64decode(params.get("content_b64", ""), validate=True)
+        store = Store(self.config["store_root"])
+        with self._lock:
+            digest = store.publish_blob(
+                data,
+                tenant_id=params.get("tenant_id") or "default",
+                expected_sha256=params.get("expected_sha256"),
+                expected_length=params.get("expected_length"),
+                hold_refs=params.get("hold_refs"),
+                meta=params.get("meta"),
+            )
+        return {"digest": digest, "bytes": len(data)}
+
+    def _h_recover_blob(self, params):
+        with self._lock:
+            report = Store(self.config["store_root"]).recover()
+        return report.to_dict()
+
+    def _h_add_hold(self, params):
+        store = Store(self.config["store_root"])
+        with self._lock:
+            store.add_hold(params["digest"], params["hold_id"], params.get("tenant_id"))
+        return {"digest": params["digest"], "hold_id": params["hold_id"], "held": True}
+
+    def _h_release_hold(self, params):
+        store = Store(self.config["store_root"])
+        with self._lock:
+            store.release_hold(params["digest"], params["hold_id"], params.get("tenant_id"))
+        return {"digest": params["digest"], "hold_id": params["hold_id"], "held": False}
 
     def _h_status(self, params):
         state = load_state(self.config["state"])
@@ -175,6 +211,10 @@ class _RPCHandler(socketserver.StreamRequestHandler):
             if is_notification:
                 return None
             return self._error(req_id, e.code, e.message)
+        except EvidenceCorrupt as e:
+            if is_notification:
+                return None
+            return self._error(req_id, ERROR_DECLARED_MISMATCH, str(e))
         except json.JSONDecodeError as e:
             return self._error(req_id, ERROR_PARSE, f"parse error: {e}")
         except (KeyError, TypeError, ValueError) as e:

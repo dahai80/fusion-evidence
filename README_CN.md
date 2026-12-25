@@ -8,7 +8,7 @@ Fusion monorepo 的跨切审计证据能力：append-only、防篡改的 hash �
 
 ## 状态
 
-v0.1.1 — 四个能力全部实现，并已在真实 fusion-console pilot 日志上验证（80 行：40 事件，含 20 个 revision，重放零开销，零隔离），另含面向跨语言消费方的 UDS JSON-RPC 服务面。44 个测试全过，ruff 干净，CI 覆盖 push/PR。纯标准库。
+v0.1.2 — 四个能力全部实现，并已在真实 fusion-console pilot 日志上验证（80 行：40 事件，含 20 个 revision，重放零开销，零隔离）；含面向跨语言消费方的 UDS JSON-RPC 服务面、结构化导入报告（revision/quarantine 可观测）、租户作用域 blob 契约（法务 hold + 类型化恢复）。63 个测试全过，ruff 干净，CI 覆盖 push/PR。纯标准库。
 
 ## 安装
 
@@ -62,10 +62,10 @@ fusion-evidence serve --config service.json
 ## 能力范围
 
 - **Hash 链日志** — append-only JSONL，逐行 fsync，event_id 由稳定事实键派生
-- **Checkpoint 导入** — 基于游标的重放 + 哈希校验；分歧证据暂停等人
+- **Checkpoint 导入** — 基于游标的重放 + 哈希校验；分歧证据暂停等人；revision、隔离行、游标结构化上报；内置 pilot checkpoint 迁移
 - **Quarantine** — malformed 行原样隔离，游标不推进
 - **发布 / 恢复** — 原子不覆盖的 content-addressed 存储，带宽限期的孤儿回收
-- **UDS JSON-RPC 服务** — `evidence.append/verify/import/publish/recover/status` 走 Unix domain socket，共享密钥认证，服务 Go/远程消费方
+- **UDS JSON-RPC 服务** — `evidence.append/verify/import/publish/recover/status` 及 `publish_blob`/`recover_blob`/`add_hold`/`release_hold` 走 Unix domain socket，共享密钥认证，服务 Go/远程消费方
 
 ## 硬边界
 

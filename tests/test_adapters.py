@@ -93,4 +93,6 @@ def test_event_hash_ignores_time_not_tenant():
 def test_console_missing_file_imports_nothing(tmp_path):
     src = ConsolePilotJournal(tmp_path / "nope.jsonl")
     imp = Importer(src, tmp_path / "state.json", tmp_path / "quar")
-    assert imp.run() == []
+    result = imp.run()
+    assert len(result.events) == 0
+    assert result.cursor == 0

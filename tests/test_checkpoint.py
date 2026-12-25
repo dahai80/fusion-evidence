@@ -27,7 +27,7 @@ def test_replay_is_noop(tmp_path):
     j = make_journal(tmp_path)
     imp = Importer(j, tmp_path / "state.json", tmp_path / "quar")
     assert len(imp.run()) == 3
-    assert imp.run() == []
+    assert len(imp.run()) == 0
 
 
 def test_cursor_resumes_after_restart(tmp_path):

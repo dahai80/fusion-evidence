@@ -55,14 +55,23 @@ def cmd_verify(args):
 
 def cmd_import(args):
     source = Journal(args.journal) if args.format == "fusion" else ConsolePilotJournal(args.journal)
-    importer = Importer(source, args.state, args.quarantine_dir)
+    importer = Importer(source, args.state, args.quarantine_dir, on_malformed=args.on_malformed)
     try:
-        events = importer.run()
+        result = importer.run()
     except ImportPaused as e:
         logger.error("import paused: %s", e)
         print(f"import paused: {e}", file=sys.stderr)
         return 2
-    print(json.dumps({"imported": len(events), "cursor": load_state(args.state)["cursor"]}))
+    print(
+        json.dumps(
+            {
+                "imported": len(result.events),
+                "revisions": result.revisions,
+                "quarantined": result.quarantined,
+                "cursor": result.cursor,
+            }
+        )
+    )
     return 0
 
 
@@ -78,8 +87,8 @@ def cmd_publish(args):
 
 def cmd_recover(args):
     store = Store(args.root)
-    removed = store.recover()
-    print(json.dumps({"removed": removed}))
+    report = store.recover()
+    print(json.dumps(report.to_dict()))
     return 0
 
 
@@ -136,6 +145,12 @@ def build_parser():
         choices=["fusion", "console"],
         default="fusion",
         help="journal format: native fusion-evidence or fusion-console pilot journal",
+    )
+    p.add_argument(
+        "--on-malformed",
+        choices=["pause", "skip"],
+        default="pause",
+        help="pause: stop at the malformed line; skip: quarantine it, hold the cursor, keep going",
     )
     p.set_defaults(func=cmd_import)
 

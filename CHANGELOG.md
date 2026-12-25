@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2] - 2026-12-25
+
+### Added
+
+- Richer import result (#3): `Importer.run()` returns `ImportResult(events, revisions, quarantined, cursor)` — revisions (same event_id, evolved content) and quarantined lines are now structured data, not log lines. `evidence.import` over the service returns the same fields; CLI `import` prints them.
+- Malformed-line policy (#3): `Importer(..., on_malformed="pause"|"skip")` — `pause` (default) stops at the malformed line; `skip` quarantines it, parks the cursor just before it, and keeps importing the rest (the retired `pilot_import` contract). CLI flag `--on-malformed`.
+- Pilot checkpoint migration (#3): `migrate_pilot_state()` converts the retired pilot_import state shape (`cursor` = next index, different content-hash formula) by re-baselining from the journal — every line below the pilot cursor is re-verified and event hashes recomputed with this module's formula; a raw-hash mismatch pauses as tampering.
+- Blob store contract (#4): `Store.publish_blob(data, tenant_id, expected_sha256, expected_length, hold_refs, meta)` — declared sha256/length checked before anything is written (mismatch = fail-visible `EvidenceCorrupt`), tenant-scoped records, legal holds; same bytes from two tenants share one blob. `Store.add_hold` / `Store.release_hold` manage the hold lifecycle; held objects are never purgeable.
+- Typed recovery (#4): `Store.recover()` returns `RecoveryReport(removed_orphans, grace_kept, unrecorded_loss, incomplete_purge)` matching the factory-ai categories; `unrecorded_loss` (referenced digest with no blob file) is fail-visible for audit. `incomplete_purge` stays in the contract for parity — the file store's purge is a single unlink, so the category is always empty here.
+- Service methods (#4): `evidence.publish_blob`, `evidence.recover_blob`, `evidence.add_hold`, `evidence.release_hold`; declared-mismatch failures surface as JSON-RPC error `-32003`.
+
+### Changed
+
+- `evidence.recover` still returns the flat `removed[]` list; `evidence.recover_blob` returns the typed report.
+
+[0.1.1]: https://github.com/dahai80/fusion-evidence/releases/tag/v0.1.1
+[0.1.2]: https://github.com/dahai80/fusion-evidence/releases/tag/v0.1.2
+
 ## [0.1.1] - 2026-12-25
 
 ### Added

@@ -8,7 +8,7 @@ Answers one question: *did this business action happen, was it tampered with, wh
 
 ## Status
 
-v0.1.1 — all four capabilities implemented and verified against the real fusion-console pilot journal (80 lines: 40 events incl. 20 revisions, replay-clean, zero quarantined), plus a UDS JSON-RPC service surface for cross-language consumers. 44 tests passing, ruff clean, CI on push/PR. Stdlib-only.
+v0.1.2 — all four capabilities implemented and verified against the real fusion-console pilot journal (80 lines: 40 events incl. 20 revisions, replay-clean, zero quarantined), a UDS JSON-RPC service surface for cross-language consumers, structured import reporting with revision/quarantine observability, and the tenant-scoped blob-store contract with legal holds and typed recovery. 63 tests passing, ruff clean, CI on push/PR. Stdlib-only.
 
 ## Install
 
@@ -62,10 +62,10 @@ Layout: `src/fusion_evidence/` — `journal.py` (append-only hash chain), `check
 ## Scope
 
 - **Hash-chain journal** — append-only JSONL, fsync per append, derived event IDs
-- **Checkpoint import** — cursor-based replay with hash verification; diverging evidence pauses for a human
+- **Checkpoint import** — cursor-based replay with hash verification; diverging evidence pauses for a human; revisions, quarantined lines and cursor reported structurally; pilot checkpoint migration built in
 - **Quarantine** — malformed lines isolated without advancing the cursor
 - **Publish / recover** — atomic no-overwrite content-addressed store, orphan recovery with grace period
-- **UDS JSON-RPC service** — `evidence.append/verify/import/publish/recover/status` over a Unix domain socket, shared-secret auth, for Go/remote consumers
+- **UDS JSON-RPC service** — `evidence.append/verify/import/publish/recover/status` plus `publish_blob`/`recover_blob`/`add_hold`/`release_hold` over a Unix domain socket, shared-secret auth, for Go/remote consumers
 
 ## Hard Boundaries
 
