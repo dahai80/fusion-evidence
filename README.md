@@ -6,7 +6,47 @@ Answers one question: *did this business action happen, was it tampered with, wh
 
 ## Status
 
-Design phase. See [CLAUDE.md](CLAUDE.md) for architecture, hard boundaries with `fusion-eval` / `fusion-bench`, and core invariants.
+v0.1.0 — working skeleton: all four capabilities implemented, 27 tests passing, stdlib-only.
+
+## Install
+
+```bash
+cd /Users/dahai/fusion && source .venv/bin/activate
+cd fusion-evidence && pip install -e ".[test]"
+pytest tests/
+```
+
+## CLI Usage
+
+```bash
+# Append one event (payload via stdin, fsynced, hash-chained)
+echo '{"decision": "accept"}' | fusion-evidence append \
+  --journal data/journal.jsonl --kind g1_decision --source console \
+  --fact-keys '{"external_id": "E1"}'
+
+# Verify the hash chain (exit 1 on tamper)
+fusion-evidence verify --journal data/journal.jsonl
+
+# Import past the checkpoint cursor (exit 2 when paused for a human;
+# malformed lines are quarantined, cursor never advances past them)
+fusion-evidence import --journal data/journal.jsonl \
+  --state data/state.json --quarantine-dir data/quarantine
+
+# Publish bytes into the content-addressed store and record a reference
+cat evidence.bin | fusion-evidence publish --root data/store --ref --meta '{"run": "r1"}'
+
+# Remove orphans past the 24h grace period and stale temp files
+fusion-evidence recover --root data/store
+
+# Cursor + chain health
+fusion-evidence status --journal data/journal.jsonl --state data/state.json
+```
+
+## Design
+
+Architecture, hard boundaries with `fusion-eval` / `fusion-bench`, and core invariants: see [CLAUDE.md](CLAUDE.md).
+
+Layout: `src/fusion_evidence/` — `journal.py` (append-only hash chain), `checkpoint.py` (cursor import, diverging-evidence pause), `quarantine.py` (preserved malformed lines), `store.py` (content-addressed publish/recover), `cli.py`. Tests in `tests/`.
 
 ## Scope
 
