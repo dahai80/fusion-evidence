@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-12-26
+
+### Fixed
+
+- `migrate_pilot_state` misread real `pilot_import` checkpoints on three axes, failing every deployed state file with "diverging evidence": pilot line hashes are `sha256(json.dumps(line))` (double-encoded string, not raw text), pilot checkpoint keys are 0-based physical line numbers counting blank lines, and the migrated ledger must be keyed by `Importer`'s 1-based non-blank ordinal so the next import does not pause as tampered. Migration now reads the journal physically to verify against the pilot formula, then re-keys by ordinal. Regression test builds a checkpoint with real pilot hashes; the pre-fix code failed it.
+
+[0.1.3]: https://github.com/dahai80/fusion-evidence/releases/tag/v0.1.3
+
 ## [0.1.2] - 2026-12-25
 
 ### Added
