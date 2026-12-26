@@ -50,6 +50,11 @@ fusion-evidence status --journal data/journal.jsonl --state data/state.json
 # Run the UDS JSON-RPC service for cross-language consumers (Go daemons):
 # newline-delimited JSON-RPC 2.0, shared-secret auth in a 0600 token file.
 # See docs/design.md §6 for the config schema and method table.
+# Optional HTTP plane: add "http_port": 11523 to service.json and the daemon
+# also serves POST http://127.0.0.1:11523/v1/evidence/append (loopback bind
+# hard-coded; same shared secret as `Authorization: Bearer <token>`; reply
+# adds `chain_hash` alongside `hash` for the cowork factory node contract,
+# fusion-cowork#916).
 fusion-evidence serve --config service.json
 ```
 

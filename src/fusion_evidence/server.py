@@ -6,6 +6,7 @@
 # writes and store mutations serialize on one lock; reads run lock-free.
 
 import base64
+import http.server
 import json
 import logging
 import os
@@ -234,6 +235,90 @@ class _ThreadingUnixServer(socketserver.ThreadingUnixStreamServer):
     allow_reuse_address = True
 
 
+# HTTP plane (cowork factory_ring live mode, fusion-cowork#916): a
+# loopback-only supplement to the UDS surface exposing the one method the
+# factory nodes need, `POST /v1/evidence/append`. Same shared secret as the
+# UDS surface, carried as `Authorization: Bearer <token>`. Loopback bind is
+# hard-coded — the plane carries write authority to the tamper-evident
+# journal and must never leave the host. Reply adds `chain_hash` (alias of
+# the UDS `hash` field) to match the contract the factory node parses.
+_HTTP_STATUS = {
+    ERROR_PARSE: 400,
+    ERROR_REQUEST: 400,
+    ERROR_METHOD: 404,
+    ERROR_UNAUTHORIZED: 401,
+    ERROR_PAUSED: 409,
+    ERROR_DECLARED_MISMATCH: 409,
+    ERROR_INTERNAL: 500,
+}
+_HTTP_BODY_LIMIT = 1 << 20  # 1 MiB
+
+
+class EvidenceHTTPHandler(http.server.BaseHTTPRequestHandler):
+    service = None  # injected by serve()
+
+    def do_POST(self):
+        if self.path != "/v1/evidence/append":
+            self._reply(404, {"error": "not found"})
+            return
+        auth = self.headers.get("Authorization", "")
+        token = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > _HTTP_BODY_LIMIT:
+            self._reply(413, {"error": "body too large or invalid length"})
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            # The factory node posts the stage-event shape {"kind", "facts"};
+            # map it onto the evidence.append contract (source is required
+            # there). An explicit "source"/"payload" wins when present.
+            payload = body.get("payload")
+            if payload is None:
+                payload = body.get("facts") or {}
+            if not isinstance(body.get("kind"), str) or not body["kind"].strip():
+                raise ValueError("kind is required and must be a non-empty string")
+            params = {
+                "kind": body.get("kind"),
+                "source": body.get("source") or "cowork-factory-ring",
+                "payload": payload,
+                "fact_keys": body.get("fact_keys") or {},
+            }
+            result = self.service.dispatch("evidence.append", params, token)
+        except RPCError as e:
+            self._reply(_HTTP_STATUS.get(e.code, 500), {"error": e.message})
+            return
+        except (json.JSONDecodeError, ValueError, TypeError) as e:
+            self._reply(400, {"error": f"invalid body: {e}"})
+            return
+        except Exception:  # noqa: BLE001 - HTTP must answer, never hang up
+            logger.exception("internal error on HTTP append")
+            self._reply(500, {"error": "internal error"})
+            return
+        self._reply(200, {**result, "chain_hash": result.get("hash")})
+
+    def _reply(self, status, payload):
+        data = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, fmt, *args):
+        logger.info("http %s", fmt % args)
+
+
+class _ThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def serve(config):
     # Blocking; removes a stale socket left by a crashed previous run.
     service = EvidenceService(config)
@@ -245,6 +330,15 @@ def serve(config):
         os.unlink(socket_path)
     handler = type("BoundRPCHandler", (_RPCHandler,), {"service": service})
     server = _ThreadingUnixServer(socket_path, handler)
+    http_server = None
+    http_port = config.get("http_port") or 0
+    if http_port:
+        # Loopback only, by construction: the host octet is hard-coded, the
+        # config cannot move the plane off 127.0.0.1.
+        bound = type("BoundHTTPHandler", (EvidenceHTTPHandler,), {"service": service})
+        http_server = _ThreadingHTTPServer(("127.0.0.1", int(http_port)), bound)
+        threading.Thread(target=http_server.serve_forever, daemon=True).start()
+        logger.info("evidence http plane listening on 127.0.0.1:%s", http_port)
     logger.info("evidence service listening on %s", socket_path)
     try:
         server.serve_forever()
@@ -252,6 +346,9 @@ def serve(config):
         logger.info("service stopped by keyboard interrupt")
     finally:
         server.server_close()
+        if http_server is not None:
+            http_server.shutdown()
+            http_server.server_close()
         if os.path.exists(socket_path):
             os.unlink(socket_path)
         logger.info("service socket removed")
