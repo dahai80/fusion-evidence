@@ -262,7 +262,7 @@ class EvidenceHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._reply(404, {"error": "not found"})
             return
         auth = self.headers.get("Authorization", "")
-        token = auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
+        token = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

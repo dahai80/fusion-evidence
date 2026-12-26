@@ -22,7 +22,8 @@ def http_service(tmp_path):
     svc = EvidenceService(cfg)
     token = open(cfg["token_file"], encoding="utf-8").read().strip()
     server = _ThreadingHTTPServer(
-        ("127.0.0.1", 0), type("Bound", (EvidenceHTTPHandler,), {"service": svc}))
+        ("127.0.0.1", 0), type("Bound", (EvidenceHTTPHandler,), {"service": svc})
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{server.server_address[1]}", token, cfg
@@ -43,8 +44,16 @@ def post(url, token, payload):
 
 def test_http_append_returns_event_and_chain_hash(http_service):
     url, token, cfg = http_service
-    status, body = post(url, token, {"kind": "stage", "source": "cowork-factory-ring",
-                                     "payload": {"stage": "scout"}, "fact_keys": {"stage": "str"}})
+    status, body = post(
+        url,
+        token,
+        {
+            "kind": "stage",
+            "source": "cowork-factory-ring",
+            "payload": {"stage": "scout"},
+            "fact_keys": {"stage": "str"},
+        },
+    )
     assert status == 200
     assert body["event_id"]
     assert body["chain_hash"]
@@ -58,18 +67,18 @@ def test_http_append_rejects_bad_token(http_service):
     assert exc.value.code == 401
 
 
-
 def test_http_append_accepts_factory_node_shape(http_service):
     url, token, cfg = http_service
     req = urllib.request.Request(
         url + "/v1/evidence/append",
         data=json.dumps({"kind": "stage", "facts": {"stage": "scout"}}).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}"}, method="POST")
+        headers={"Authorization": f"Bearer {token}"},
+        method="POST",
+    )
     with urllib.request.urlopen(req) as resp:
         body = json.loads(resp.read())
     assert body["event_id"] and body["chain_hash"]
-    line = json.loads(
-        open(cfg["journal"], encoding="utf-8").read().strip().split("\n")[0])
+    line = json.loads(open(cfg["journal"], encoding="utf-8").read().strip().split("\n")[0])
     assert line["kind"] == "stage" and line["payload"] == {"stage": "scout"}
 
 
@@ -82,8 +91,9 @@ def test_http_append_rejects_missing_kind(http_service):
 
 def test_http_unknown_path_404(http_service):
     url, token, _ = http_service
-    req = urllib.request.Request(url + "/v1/other", data=b"{}", method="POST",
-                                 headers={"Authorization": f"Bearer {token}"})
+    req = urllib.request.Request(
+        url + "/v1/other", data=b"{}", method="POST", headers={"Authorization": f"Bearer {token}"}
+    )
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(req)
     assert exc.value.code == 404
@@ -91,8 +101,8 @@ def test_http_unknown_path_404(http_service):
 
 def test_http_append_persists_to_journal(http_service):
     url, token, cfg = http_service
-    _, body = post(url, token, {"kind": "stage", "source": "cowork",
-                                "payload": {}, "fact_keys": {}})
-    line = json.loads(
-        open(cfg["journal"], encoding="utf-8").read().strip().split("\n")[0])
+    _, body = post(
+        url, token, {"kind": "stage", "source": "cowork", "payload": {}, "fact_keys": {}}
+    )
+    line = json.loads(open(cfg["journal"], encoding="utf-8").read().strip().split("\n")[0])
     assert line["event_id"] == body["event_id"]
