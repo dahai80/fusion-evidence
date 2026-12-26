@@ -1,9 +1,18 @@
+import hashlib
 import json
 
 import pytest
 
 from fusion_evidence.checkpoint import ImportPaused, Importer, load_state, migrate_pilot_state
 from fusion_evidence.journal import Journal
+
+
+def pilot_line_hash(raw):
+    # pilot_import._content_hash applied to a raw line string: json.dumps
+    # re-encodes the string before hashing (double-encoded vs raw text).
+    return hashlib.sha256(
+        json.dumps(raw, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
 
 
 def make_journal(tmp_path, n=3):
@@ -96,6 +105,27 @@ def test_migrate_pilot_state_rebaselines_from_journal(tmp_path):
     result = imp.run()
     assert len(result.events) == 1
     assert result.cursor == 3
+
+
+def test_migrate_pilot_state_accepts_real_pilot_line_hashes(tmp_path):
+    # Regression: a real pilot_import checkpoint records line hashes with
+    # the pilot formula (json.dumps of the raw line string, then sha256).
+    # Migration must compare against that formula, not raw-text sha256, or
+    # every deployed checkpoint pauses as diverging evidence.
+    j = make_journal(tmp_path, n=3)
+    lines = (tmp_path / "j.jsonl").read_text().split("\n")
+    pilot_state = {
+        "cursor": 2,
+        "event_hashes": {},
+        "line_hashes": {"0": pilot_line_hash(lines[0]), "1": pilot_line_hash(lines[1])},
+    }
+    pilot_path = tmp_path / "pilot-state.json"
+    pilot_path.write_text(json.dumps(pilot_state))
+    state = migrate_pilot_state(pilot_path, j, tmp_path / "state.json", tmp_path / "quar")
+    assert state["cursor"] == 2
+    imp = Importer(j, tmp_path / "state.json", tmp_path / "quar")
+    result = imp.run()
+    assert len(result.events) == 1
 
 
 def test_migrate_pilot_state_detects_tampering(tmp_path):
