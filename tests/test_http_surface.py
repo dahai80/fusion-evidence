@@ -77,7 +77,7 @@ def test_http_append_rejects_missing_kind(http_service):
     url, token, _ = http_service
     with pytest.raises(urllib.error.HTTPError) as exc:
         post(url, token, {"source": "y"})
-    assert exc.value.code in (400, 500)
+    assert exc.value.code == 400
 
 
 def test_http_unknown_path_404(http_service):

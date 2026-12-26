@@ -281,6 +281,8 @@ class EvidenceHTTPHandler(http.server.BaseHTTPRequestHandler):
             payload = body.get("payload")
             if payload is None:
                 payload = body.get("facts") or {}
+            if not isinstance(body.get("kind"), str) or not body["kind"].strip():
+                raise ValueError("kind is required and must be a non-empty string")
             params = {
                 "kind": body.get("kind"),
                 "source": body.get("source") or "cowork-factory-ring",
