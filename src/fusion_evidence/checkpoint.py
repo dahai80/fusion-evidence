@@ -211,7 +211,9 @@ def migrate_pilot_state(pilot_state_path, journal, target_state_path, quarantine
     # 0-based index counting blank lines (its checkpoint keys are physical
     # line numbers). The lines() iterators are 1-based and skip blanks, so
     # they cannot address a pilot checkpoint.
-    path = getattr(journal, "path", None) or getattr(getattr(journal, "journal", None), "path", None)
+    path = getattr(journal, "path", None)
+    if path is None:
+        path = getattr(getattr(journal, "journal", None), "path", None)
     if path is None:
         raise ImportPaused("migrate_pilot_state needs a journal with a readable path")
     ordinal = 0
@@ -247,7 +249,6 @@ def migrate_pilot_state(pilot_state_path, journal, target_state_path, quarantine
                 continue
             event_id = rec.get("event_id") or event_hash(rec)
             events_ledger.setdefault(event_id, []).append(event_hash(rec))
-        cursor = ordinal
     state = {
         "version": STATE_VERSION,
         "cursor": ordinal,

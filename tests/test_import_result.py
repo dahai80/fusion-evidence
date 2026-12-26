@@ -10,7 +10,9 @@ from fusion_evidence.journal import Journal
 def pilot_line_hash(raw):
     # pilot_import._content_hash applied to a raw line string: json.dumps
     # re-encodes the string before hashing (double-encoded vs raw text).
-    return hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(raw, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
 
 
 def make_journal(tmp_path, n=3):
