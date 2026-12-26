@@ -272,9 +272,21 @@ class EvidenceHTTPHandler(http.server.BaseHTTPRequestHandler):
             return
         raw = self.rfile.read(length) if length else b""
         try:
-            params = json.loads(raw)
-            if not isinstance(params, dict):
+            body = json.loads(raw)
+            if not isinstance(body, dict):
                 raise ValueError("body must be a JSON object")
+            # The factory node posts the stage-event shape {"kind", "facts"};
+            # map it onto the evidence.append contract (source is required
+            # there). An explicit "source"/"payload" wins when present.
+            payload = body.get("payload")
+            if payload is None:
+                payload = body.get("facts") or {}
+            params = {
+                "kind": body.get("kind"),
+                "source": body.get("source") or "cowork-factory-ring",
+                "payload": payload,
+                "fact_keys": body.get("fact_keys") or {},
+            }
             result = self.service.dispatch("evidence.append", params, token)
         except RPCError as e:
             self._reply(_HTTP_STATUS.get(e.code, 500), {"error": e.message})

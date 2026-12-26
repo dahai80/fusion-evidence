@@ -58,6 +58,21 @@ def test_http_append_rejects_bad_token(http_service):
     assert exc.value.code == 401
 
 
+
+def test_http_append_accepts_factory_node_shape(http_service):
+    url, token, cfg = http_service
+    req = urllib.request.Request(
+        url + "/v1/evidence/append",
+        data=json.dumps({"kind": "stage", "facts": {"stage": "scout"}}).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}"}, method="POST")
+    with urllib.request.urlopen(req) as resp:
+        body = json.loads(resp.read())
+    assert body["event_id"] and body["chain_hash"]
+    line = json.loads(
+        open(cfg["journal"], encoding="utf-8").read().strip().split("\n")[0])
+    assert line["kind"] == "stage" and line["payload"] == {"stage": "scout"}
+
+
 def test_http_append_rejects_missing_kind(http_service):
     url, token, _ = http_service
     with pytest.raises(urllib.error.HTTPError) as exc:
